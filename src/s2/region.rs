@@ -136,7 +136,7 @@ struct Coverer<'a, R>
 where
     R: Region + 'static,
 {
-    constraint: &'a RegionCoverer,
+    constraint: RegionCoverer,
     region: &'a R,
     result: Vec<CellID>,
     pq: BinaryHeap<Candidate>,
@@ -392,8 +392,12 @@ impl RegionCoverer {
         R: Region,
     {
         Coverer {
-            constraint: self,
-
+            constraint: RegionCoverer {
+                min_level: min(self.min_level, MAX_LEVEL as u8),
+                max_level: min(self.max_level, MAX_LEVEL as u8),
+                level_mod: clamp(self.level_mod, 1, 3),
+                max_cells: self.max_cells,
+            },
             region,
             result: Vec::new(),
             pq: BinaryHeap::new(),
@@ -653,6 +657,25 @@ mod tests {
                 check_covering_tight(r, cover, check_tight, child);
             }
         }
+    }
+
+    #[test]
+    fn test_coverer_level_mod_0() {
+        let mut rng = random::rng();
+        let r = random::cap(&mut rng, 1e-4, 1e-3);
+        let mut rc = RegionCoverer {
+            min_level: 10,
+            max_level: 10,
+            level_mod: 0,
+            max_cells: usize::MAX,
+        };
+        let covering = rc.covering(&r);
+        let interior = rc.interior_covering(&r);
+        assert!(covering.0.iter().all(|id| id.level() == 10));
+
+        rc.level_mod = 1;
+        assert_eq!(covering, rc.covering(&r));
+        assert_eq!(interior, rc.interior_covering(&r));
     }
 
     #[test]
