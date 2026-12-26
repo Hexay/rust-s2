@@ -139,32 +139,39 @@ where
     constraint: &'a RegionCoverer,
     region: &'a R,
     result: Vec<CellID>,
-    pq: BinaryHeap<Candidate>,
+    pq: BinaryHeap<ExpandedCandidate>,
     interior_covering: bool,
 }
 
-#[derive(Debug)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+/// A cell that intersects the region. There can be millions of these, so they
+/// don't contain the `Cell` itself.
+#[derive(Clone, Copy, Debug)]
 struct Candidate {
-    cell: Cell,
+    id: CellID,
     terminal: bool,
+}
+
+/// A candidate that isn't terminal, with its children.
+#[derive(Debug)]
+struct ExpandedCandidate {
+    id: CellID,
     children: Vec<Candidate>,
     priority: isize,
 }
 
-impl std::cmp::PartialEq for Candidate {
-    fn eq(&self, other: &Candidate) -> bool {
-        self.cell.id == other.cell.id
+impl std::cmp::PartialEq for ExpandedCandidate {
+    fn eq(&self, other: &ExpandedCandidate) -> bool {
+        self.id == other.id
     }
 }
-impl std::cmp::Eq for Candidate {}
-impl std::cmp::PartialOrd for Candidate {
-    fn partial_cmp(&self, other: &Candidate) -> Option<std::cmp::Ordering> {
+impl std::cmp::Eq for ExpandedCandidate {}
+impl std::cmp::PartialOrd for ExpandedCandidate {
+    fn partial_cmp(&self, other: &ExpandedCandidate) -> Option<std::cmp::Ordering> {
         Some(self.priority.cmp(&other.priority))
     }
 }
-impl std::cmp::Ord for Candidate {
-    fn cmp(&self, other: &Candidate) -> std::cmp::Ordering {
+impl std::cmp::Ord for ExpandedCandidate {
+    fn cmp(&self, other: &ExpandedCandidate) -> std::cmp::Ordering {
         self.priority.cmp(&other.priority)
     }
 }
@@ -173,19 +180,18 @@ impl<'a, R> Coverer<'a, R>
 where
     R: Region,
 {
-    // new_candidate returns a new candidate with no children if the cell intersects the given region.
+    // new_candidate returns a new candidate if the cell intersects the given region.
     // The candidate is marked as terminal if it should not be expanded further.
-    fn new_candidate(&self, cell: Cell) -> Option<Candidate> {
+    fn new_candidate(&self, id: CellID) -> Option<Candidate> {
+        let cell = Cell::from(id);
         if !self.region.intersects_cell(&cell) {
             return None;
         }
 
         let level = cell.level();
         let mut cand = Candidate {
-            cell: cell.clone(),
+            id,
             terminal: false,
-            children: Vec::new(),
-            priority: 0,
         };
 
         if level >= self.constraint.min_level {
@@ -205,25 +211,29 @@ where
         Some(cand)
     }
 
-    /// expand_children populates the children of the candidate by expanding the given number of
+    /// expand_children adds the children of a candidate by expanding the given number of
     /// levels from the given cell.  Returns the number of children that were marked "terminal".
-    fn expand_children(&self, cand: &mut Candidate, cell: Cell, mut num_levels: i32) -> usize {
+    fn expand_children(
+        &self,
+        children: &mut Vec<Candidate>,
+        id: CellID,
+        mut num_levels: i32,
+    ) -> usize {
         num_levels -= 1;
         let mut num_terminals = 0;
-        for ci in cell.id.child_iter() {
-            let child_cell = Cell::from(ci);
+        for ci in id.child_iter() {
             if num_levels > 0 {
-                if self.region.intersects_cell(&child_cell) {
-                    num_terminals += self.expand_children(cand, child_cell, num_levels);
+                if self.region.intersects_cell(&Cell::from(ci)) {
+                    num_terminals += self.expand_children(children, ci, num_levels);
                 }
                 continue;
             }
 
-            if let Some(child) = self.new_candidate(child_cell) {
+            if let Some(child) = self.new_candidate(ci) {
                 if child.terminal {
                     num_terminals += 1;
                 }
-                cand.children.push(child);
+                children.push(child);
             }
         }
         num_terminals
@@ -232,24 +242,24 @@ where
     /// add_candidate adds the given candidate to the result if it is marked as "terminal",
     /// otherwise expands its children and inserts it into the priority queue.
     /// Passing an argument of nil does nothing.
-    fn add_candidate(&mut self, mut cand: Candidate) {
+    fn add_candidate(&mut self, cand: Candidate) {
         if cand.terminal {
-            self.result.push(cand.cell.id);
+            self.result.push(cand.id);
             return;
         }
 
         // Expand one level at a time until we hit minLevel to ensure that we don't skip over it.
-        let level = cand.cell.level();
+        let level = cand.id.level() as u8;
         let num_levels = if level < self.constraint.min_level {
             1
         } else {
             self.constraint.level_mod
         };
 
-        let cand_cell = cand.cell.clone();
-        let num_terminals = self.expand_children(&mut cand, cand_cell, i32::from(num_levels));
+        let mut children = Vec::new();
+        let num_terminals = self.expand_children(&mut children, cand.id, i32::from(num_levels));
         let max_children_shift = self.constraint.level_mod * 2;
-        if cand.children.is_empty() {
+        if children.is_empty() {
             return;
         }
 
@@ -261,8 +271,7 @@ where
             // We can't do this for interior coverings, since the children just
             // intersect the region, but may not be contained by it - we need to
             // subdivide them further.
-            cand.terminal = true;
-            self.add_candidate(cand);
+            self.result.push(cand.id);
             return;
         }
 
@@ -272,10 +281,14 @@ where
         // of the same size, we prefer the cells with the fewest children.
         // Finally, among cells with equal numbers of children we prefer those
         // with the smallest number of children that cannot be refined further.
-        cand.priority = -((((((level as usize) << max_children_shift) + cand.children.len())
+        let priority = -((((((level as usize) << max_children_shift) + children.len())
             << max_children_shift)
             + num_terminals) as isize);
-        self.pq.push(cand)
+        self.pq.push(ExpandedCandidate {
+            id: cand.id,
+            children,
+            priority,
+        })
     }
 
     /// adjust_cell_levels ensures that all cells with level > minLevel also satisfy levelMod,
@@ -329,7 +342,7 @@ where
         let v = &mut cells.0;
         self.adjust_cell_levels(v);
         for ci in v.iter() {
-            if let Some(cand) = self.new_candidate(Cell::from(ci)) {
+            if let Some(cand) = self.new_candidate(*ci) {
                 self.add_candidate(cand);
             }
         }
@@ -352,7 +365,7 @@ where
     fn covering_internal(&mut self) {
         self.initial_candidates();
 
-        while let Some(mut cand) = self.pq.pop() {
+        while let Some(cand) = self.pq.pop() {
             if !(!self.interior_covering || self.result.len() < self.constraint.max_cells) {
                 break;
             }
@@ -366,7 +379,7 @@ where
             // already have more then MaxCells in result (minLevel is too high).
             // Subdividing of the candidate with one child does no harm in this case.
             if self.interior_covering
-                || cand.cell.level() < self.constraint.min_level
+                || (cand.id.level() as u8) < self.constraint.min_level
                 || cand.children.len() == 1
                 || self.result.len() + self.pq.len() + cand.children.len()
                     <= self.constraint.max_cells
@@ -377,8 +390,7 @@ where
                     }
                 }
             } else {
-                cand.terminal = true;
-                self.add_candidate(cand)
+                self.result.push(cand.id)
             }
         }
 
