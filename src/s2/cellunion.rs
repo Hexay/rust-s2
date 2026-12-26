@@ -315,7 +315,8 @@ impl CellUnion {
             return out;
         }
         let id_max = id.range_max();
-        let start = lower_bound_cellids(&x.0, 0, x.0.len(), id.range_min());
+        let id_min = id.range_min();
+        let start = x.0.partition_point(|cell| *cell < id_min);
         let mut cu = Vec::new();
         let mut k = start;
         while k < x.0.len() && x.0[k] <= id_max {
