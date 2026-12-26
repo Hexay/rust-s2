@@ -128,7 +128,7 @@ impl Metric {
             return MAX_LEVEL;
         }
 
-        let level = -ilogb(val / self.deriv) >> u64::from(self.dim - 1);
+        let level = -(ilogb(val / self.deriv) >> u64::from(self.dim - 1));
         if level > (MAX_LEVEL as i32) {
             MAX_LEVEL
         } else if level < 0 {
@@ -207,6 +207,16 @@ mod tests {
             assert!(MIN_WIDTHMETRIC.max_level(0.8 * width) == expected);
             assert!(MIN_WIDTHMETRIC.closest_level(1.2 * width) == expected);
             assert!(MIN_WIDTHMETRIC.closest_level(0.8 * width) == expected);
+
+            // Same thing for area.
+            let area = MIN_AREAMETRIC.deriv * 4.0_f64.powf(-level as f64);
+            assert_eq!(MIN_AREAMETRIC.min_level(area), expected);
+            assert_eq!(MIN_AREAMETRIC.max_level(area), expected);
+            assert_eq!(MIN_AREAMETRIC.closest_level(area), expected);
+            assert_eq!(MIN_AREAMETRIC.min_level(1.2 * area), expected);
+            assert_eq!(MIN_AREAMETRIC.max_level(0.8 * area), expected);
+            assert_eq!(MIN_AREAMETRIC.closest_level(1.2 * area), expected);
+            assert_eq!(MIN_AREAMETRIC.closest_level(0.8 * area), expected);
         }
     }
 
