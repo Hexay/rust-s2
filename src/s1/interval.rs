@@ -430,8 +430,8 @@ impl Interval {
         // The purpose of the last test below is to verify that moving the endpoints
         // does not invert the interval, e.g. [-1e20, 1e20] vs. [1e20, -1e20].
         else {
-            ((other.lo - self.lo) % (2. * PI)).abs() <= max_error
-                && ((other.hi - self.hi) % (2. * PI)).abs() <= max_error
+            remainder(other.lo - self.lo, 2. * PI).abs() <= max_error
+                && remainder(other.hi - self.hi, 2. * PI).abs() <= max_error
                 && (self.len() - other.len()).abs() <= 2. * max_error
         }
     }
@@ -950,6 +950,23 @@ mod tests {
         assert_eq!(*quad2, quad123.expanded(-PI / 2.));
         assert_eq!(*quad4, quad341.expanded(-PI / 2.));
         assert_eq!(*quad1, quad412.expanded(-PI / 2.));
+    }
+
+    #[test]
+    fn test_interval_approx_eq_across_180() {
+        // Slightly less and more than the default max_error.
+        let lo = 0.9 * EPSILON;
+        let hi = 1.1 * EPSILON;
+        assert!(pi.approx_eq(&Interval::new(PI - lo, PI - lo)));
+        assert!(!pi.approx_eq(&Interval::new(PI - hi, PI - hi)));
+        assert!(pi.approx_eq(&Interval::new(PI - lo, -PI + lo)));
+        assert!(!pi.approx_eq(&Interval::new(PI - hi, -PI)));
+
+        let from_pi = Interval::new(PI - lo / 2., 1.);
+        assert!(from_pi.approx_eq(&Interval::new(-PI + lo / 2., 1.)));
+        assert!(!from_pi.approx_eq(&Interval::new(-PI + hi, 1.)));
+        let to_pi = Interval::new(1., PI - lo / 2.);
+        assert!(to_pi.approx_eq(&Interval::new(1., -PI + lo / 2.)));
     }
 
     #[test]
